@@ -2084,15 +2084,19 @@ export function PdfCanvas() {
       if (isMeasureTool && measureType) {
         // Rektangulær arealmåling: klikk-flytt-klikk (hybrid med dra). Andre klikk fullfører.
         if (measureType === 'area' && areaMeasureMode === 'rect') {
+          // Hjørnene snappes til PDF-strekene/egne objekter (romhjørner), samme snap
+          // som de andre måleverktøyene. Shift = fritt.
+          const c = e.evt.shiftKey ? p : (findMeasureSnapPoint(p) ?? p);
           if (rectDraft) {
-            const x0 = Math.min(rectDraft.x0, p.x);
-            const x1 = Math.max(rectDraft.x0, p.x);
-            const y0 = Math.min(rectDraft.y0, p.y);
-            const y1 = Math.max(rectDraft.y0, p.y);
+            const x0 = Math.min(rectDraft.x0, c.x);
+            const x1 = Math.max(rectDraft.x0, c.x);
+            const y0 = Math.min(rectDraft.y0, c.y);
+            const y1 = Math.max(rectDraft.y0, c.y);
             setRectDraft(null);
+            showSnap(null);
             if (x1 - x0 > 4 && y1 - y0 > 4) addMeasurement('area', [x0, y0, x1, y0, x1, y1, x0, y1]);
           } else {
-            setRectDraft({ x0: p.x, y0: p.y, x1: p.x, y1: p.y });
+            setRectDraft({ x0: c.x, y0: c.y, x1: c.x, y1: c.y });
           }
           return;
         }
@@ -2214,7 +2218,14 @@ export function PdfCanvas() {
       }
       if (rectDraft) {
         const p = getImagePoint();
-        if (p) setRectDraft((rd) => (rd ? { ...rd, x1: p.x, y1: p.y } : rd));
+        if (p) {
+          // Motsatt hjørne snappes også (slipp/klikk bruker rectDraft.x1/y1 direkte).
+          const snap = e.evt.shiftKey ? null : findMeasureSnapPoint(p);
+          const c = snap ? { x: snap.x, y: snap.y } : p;
+          setRectDraft((rd) => (rd ? { ...rd, x1: c.x, y1: c.y } : rd));
+          setCursor(c);
+          showSnap(snap);
+        }
         return;
       }
       if (boxDraft) {
@@ -2257,10 +2268,10 @@ export function PdfCanvas() {
       }
       if (isMeasureTool) {
         if (measureType === 'area' && areaMeasureMode === 'rect') {
-          // Rektangelmodus bruker klikk-og-dra; ingen punkt-snap-indikator, men vi
-          // holder `cursor` oppdatert slik at siktet fortsatt følger pekeren.
-          setCursor(p);
-          showSnap(null);
+          // Rektangelmodus: vis snap for første hjørne før man har klikket.
+          const snap = e.evt.shiftKey ? null : findMeasureSnapPoint(p);
+          setCursor(snap ? { x: snap.x, y: snap.y } : p);
+          showSnap(snap);
         } else if (e.evt.shiftKey && measureDraftPoints.length >= 2) {
           // Shift låser forhåndsvisningen til en rett strek fra forrige punkt.
           const prevX = measureDraftPoints[measureDraftPoints.length - 2];
