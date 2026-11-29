@@ -137,12 +137,24 @@ export const TOOL_HELP: Record<string, ToolHelp> = {
     steps: ['Klikk på et rør eller en kanal.', 'Dra merkelappen dit du vil ha den.'],
     tip: 'Teksten oppdateres av seg selv hvis du endrer dimensjonen senere.',
   },
+  pdfsnap: {
+    title: 'PDF-snap',
+    shortcut: 'S',
+    summary: 'Pekeren fester seg til strekene i selve PDF-tegningen – vegger, vinduer og dører.',
+    steps: [
+      'Virker i Avstand, Areal, Linje, Kalibrer, Flytt/Kopier, rør/kanal og utstyr.',
+      'Markøren viser hva du treffer: firkant = endepunkt, kryss = skjæring, trekant = midtpunkt, ⊥ = vinkelrett.',
+      'Streken du snapper til, lyser opp i tegningen.',
+      'Vinkelrett: klikk på én vegg, og før pekeren mot den andre – da får du den reelle avstanden mellom dem.',
+    ],
+    tip: 'Klikk på knappen eller trykk S for å slå av/på. Hold Shift for å tegne helt fritt. Skannede PDF-er har ingen streker å snappe til.',
+  },
   'measure:distance': {
     title: 'Avstand',
     shortcut: 'A',
     summary: 'Mål avstanden mellom to punkter.',
     steps: ['Klikk på startpunktet.', 'Klikk på sluttpunktet. Målet vises i mm.'],
-    tip: 'Pekeren fester seg til endepunkter, midtpunkter, hjelpelinjer og utstyr. Shift låser til rett linje.',
+    tip: 'Pekeren fester seg til strekene i PDF-en, hjelpelinjer og utstyr. Vinkelrett-snap (⊥) gir den reelle avstanden mellom to vegger. Shift låser til rett linje.',
   },
   'measure:area': {
     title: 'Areal',
@@ -403,6 +415,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
           'Hold pekeren over et verktøy i 5 sekunder for en kort forklaring.',
         ],
       },
+      { title: 'PDF-snap', tool: 'pdfsnap' },
       { title: 'Tag', tool: 'tag' },
       { title: 'Avstand', tool: 'measure:distance' },
       { title: 'Areal', tool: 'measure:area' },
