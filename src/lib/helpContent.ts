@@ -499,6 +499,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         title: 'Innstillinger',
         points: [
+          'Fag i dette tilbudet: velg Rør, Ventilasjon eller begge. Faget du tar bort, skjules helt (verktøy, symboler og det som er tegnet), så det er enklere å tegne det andre. Ingenting slettes, og mengdelista viser fortsatt alt.',
           'Standardlengder for rør og kanal (brukes til å regne ut antall skjøter).',
           'Automatiske klammer, klammeravstand og gjengestag.',
           'Egne systemkoder, luftpiler på ventiler og skjuling av komponentetiketter.',

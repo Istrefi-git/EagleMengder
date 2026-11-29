@@ -23,6 +23,8 @@ export function SettingsDialog() {
   const addCustomSystem = useStore((s) => s.addCustomSystem);
   const removeCustomSystem = useStore((s) => s.removeCustomSystem);
   const close = useStore((s) => s.closeSettingsDialog);
+  const disciplines = useStore((s) => s.disciplines);
+  const setDiscipline = useStore((s) => s.setDiscipline);
 
   const [newSystem, setNewSystem] = useState('');
 
@@ -46,6 +48,40 @@ export function SettingsDialog() {
 
         <div className="modal-body">
           <div className="tab-pane">
+            <div className="field">
+              <span>Fag i dette tilbudet</span>
+              <p className="note">
+                Velg hva som skal være tilgjengelig. Et fag du tar bort, skjules helt –
+                verktøy, symboler og alt det som er tegnet på lerretet – så det er enklere
+                å tegne det andre. Ingenting slettes, og mengdelista viser fortsatt alt.
+              </p>
+              <div className="radio-row">
+                {([
+                  { kind: 'pipe' as const, label: 'Rør' },
+                  { kind: 'duct' as const, label: 'Ventilasjon' },
+                ]).map(({ kind, label }) => {
+                  const on = disciplines[kind];
+                  // Minst ett fag må være på – det siste kan ikke tas bort.
+                  const lastOne = on && !(kind === 'pipe' ? disciplines.duct : disciplines.pipe);
+                  return (
+                    <label
+                      key={kind}
+                      className={`radio-chip ${on ? 'active' : ''}`}
+                      title={lastOne ? 'Minst ett fag må være valgt' : undefined}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        disabled={lastOne}
+                        onChange={(e) => setDiscipline(kind, e.target.checked)}
+                      />
+                      {label}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
             <p className="note">
               Standard leveringslengde brukes til å beregne antall nippel/muffe som
               automatisk legges til i mengdelisten når et tegnet rør/kanal er lengre

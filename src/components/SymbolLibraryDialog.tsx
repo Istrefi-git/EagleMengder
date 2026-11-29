@@ -74,7 +74,13 @@ export function SymbolLibraryDialog({ onClose }: Props) {
 
   const [search, setSearch] = useState('');
   const [activeGroup, setActiveGroup] = useState<string | null>(null);
-  const [kindFilter, setKindFilter] = useState<KindFilter>('all');
+  const [chosenKindFilter, setKindFilter] = useState<KindFilter>('all');
+  // Er bare ett fag tilgjengelig i tilbudet (Innstillinger), låses filteret til det
+  // faget og filterknappene skjules – det andre fagets symboler finnes ikke her da.
+  const disciplines = useStore((s) => s.disciplines);
+  const onlyKind: KindFilter | null =
+    disciplines.pipe && disciplines.duct ? null : disciplines.pipe ? 'pipe' : 'duct';
+  const kindFilter: KindFilter = onlyKind ?? chosenKindFilter;
   const [newComponentOpen, setNewComponentOpen] = useState(false);
 
   const q = search.trim().toLowerCase();
@@ -131,6 +137,7 @@ export function SymbolLibraryDialog({ onClose }: Props) {
               autoFocus
             />
           </div>
+          {!onlyKind && (
           <div className="symbol-library-kind-filter">
             {(['all', 'pipe', 'duct'] as const).map((k) => (
               <button
@@ -155,6 +162,7 @@ export function SymbolLibraryDialog({ onClose }: Props) {
               </button>
             ))}
           </div>
+          )}
           <div className="symbol-library-layout">
             <div className="symbol-library-categories">
               <button
