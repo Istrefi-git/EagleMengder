@@ -82,6 +82,7 @@ export default function TilbudEditor() {
   const numPages = useStore((s) => s.numPages);
   const currentPage = useStore((s) => s.currentPage);
   const drawings = useStore((s) => s.drawings);
+  const disciplines = useStore((s) => s.disciplines);
   const branches = useStore((s) => s.branches);
   const bends = useStore((s) => s.bends);
   const tags = useStore((s) => s.tags);
@@ -172,6 +173,7 @@ export default function TilbudEditor() {
     numPages,
     currentPage,
     drawings,
+    disciplines,
   ]);
 
   if (!project || !tilbud) {

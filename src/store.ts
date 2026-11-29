@@ -32,6 +32,7 @@ import {
   DEFAULT_PIPE_RENDER_STYLE,
   DEFAULT_STANDARD_LENGTHS,
   DEFAULT_THEME,
+  CATEGORIES,
   SUBCATEGORIES,
   categoryOf,
   defaultBranchFittingForPipe,
@@ -1501,6 +1502,12 @@ interface AppState {
   multiSelection: Set<string>;
   /** Kategorikoder (f.eks. "31") som er skjult fra lerretet – kun en visningsfilter, påvirker ikke mengdelisten */
   hiddenCategories: Set<string>;
+  /** Hvilke fag som er tilgjengelige i dette tilbudet (Innstillinger). Et fag som er
+   * slått av, skjules helt: verktøyene i venstremenyen, symbolene i biblioteket og
+   * alt av det faget på lerretet (rør/kanaler, deler, utstyr, klammer, tagger).
+   * Ingenting slettes, og mengdelista/eksporten er uberørt. Lagres per tilbud. */
+  disciplines: Disciplines;
+  setDiscipline: (kind: 'pipe' | 'duct', on: boolean) => void;
 
   /** Angre/gjenta-historikk over tegnedata (lines/symbols/transitions/branches) */
   history: { past: DrawSnapshot[]; future: DrawSnapshot[] };
@@ -1878,6 +1885,17 @@ interface AppState {
   resetWorkspace: () => void;
 }
 
+export interface Disciplines {
+  pipe: boolean;
+  duct: boolean;
+}
+export const ALL_DISCIPLINES: Disciplines = { pipe: true, duct: true };
+
+/** Kategorikodene (f.eks. «31», «36») som er skjult fordi faget deres er slått av. */
+export function disabledCategoryCodes(d: Disciplines): string[] {
+  return CATEGORIES.filter((c) => !d[c.kind]).map((c) => c.code);
+}
+
 export interface TilbudSnapshot {
   lines: LineEntity[];
   symbols: SymbolEntity[];
@@ -1898,6 +1916,8 @@ export interface TilbudSnapshot {
   /** Nytt felt (flere tegninger). Fravær (eldre lagrede tilbud) migreres i
    * importSnapshot til én tegning per side av den gamle enkelt-PDF-en. */
   drawings?: DrawingEntity[];
+  /** Fag tilgjengelige i tilbudet. Fravær (eldre tilbud) = begge. */
+  disciplines?: Disciplines;
 }
 
 const initialScale: ScaleState = { metersPerPixel: null, label: 'Ikke satt', source: 'none' };
@@ -1989,6 +2009,7 @@ export const useStore = create<AppState>((set, get) => {
   hoveredSymbolId: null,
   multiSelection: new Set<string>(),
   hiddenCategories: new Set<string>(),
+  disciplines: ALL_DISCIPLINES,
 
   history: { past: [], future: [] },
   historyPaused: false,
@@ -3045,6 +3066,27 @@ export const useStore = create<AppState>((set, get) => {
     });
   },
 
+  setDiscipline: (kind, on) =>
+    set((s) => {
+      const next = { ...s.disciplines, [kind]: on };
+      // Minst ett fag må være på – ellers finnes det ingenting å tegne.
+      if (!next.pipe && !next.duct) return {};
+      if (on) return { disciplines: next };
+      // Står man med et verktøy for faget som skjules (rør-/kanaltype eller utstyr),
+      // gå tilbake til Velg, og fjern et utvalg som nå ville vært usynlig.
+      const t = s.tool;
+      let toolKind: 'pipe' | 'duct' | undefined;
+      if (t.startsWith('line:')) toolKind = categoryOf(t.slice('line:'.length))?.kind;
+      else if (t.startsWith('symbol:')) toolKind = symbolDefFor(t.slice('symbol:'.length), s.customComponents)?.kind;
+      return {
+        disciplines: next,
+        ...(toolKind === kind ? { tool: 'select' as const } : {}),
+        selectedId: null,
+        selectedKind: null,
+        multiSelection: new Set<string>(),
+      };
+    }),
+
   toggleCategoryVisibility: (code) =>
     set((s) => {
       const next = new Set(s.hiddenCategories);
@@ -3351,6 +3393,7 @@ export const useStore = create<AppState>((set, get) => {
       numPages: s.numPages,
       currentPage: s.currentPage,
       drawings: s.drawings,
+      disciplines: s.disciplines,
     };
   },
 
@@ -3380,6 +3423,7 @@ export const useStore = create<AppState>((set, get) => {
         numPages: 0,
         currentPage: 1,
         multiSelection: new Set<string>(),
+        disciplines: ALL_DISCIPLINES,
         history: { past: [], future: [] },
       });
       return;
@@ -3420,6 +3464,10 @@ export const useStore = create<AppState>((set, get) => {
       numPages: drawings.length,
       currentPage: activeDrawing?.id ?? 1,
       multiSelection: new Set<string>(),
+      disciplines:
+        snapshot.disciplines && (snapshot.disciplines.pipe || snapshot.disciplines.duct)
+          ? { pipe: !!snapshot.disciplines.pipe, duct: !!snapshot.disciplines.duct }
+          : ALL_DISCIPLINES,
       history: { past: [], future: [] },
     });
   },
@@ -3458,6 +3506,7 @@ export const useStore = create<AppState>((set, get) => {
       hoveredSymbolId: null,
       multiSelection: new Set<string>(),
       hiddenCategories: new Set<string>(),
+      disciplines: ALL_DISCIPLINES,
       history: { past: [], future: [] },
       historyPaused: false,
       pendingBranchChoice: null,

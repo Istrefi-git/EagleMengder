@@ -46,6 +46,7 @@ import {
   isRectDim,
   RECT_DUCT_MATERIAL,
   SUBCATEGORIES,
+  categoryOf,
 } from '../types';
 import type { LineStyleId, SubCategoryDef, ToolMode } from '../types';
 import { SymbolLibraryDialog } from './SymbolLibraryDialog';
@@ -106,8 +107,14 @@ export function Toolbar() {
   // Starter begge åpne av samme grunn som collapsedCats over.
   const [pipesOpen, setPipesOpen] = useState(true);
   const [ductsOpen, setDuctsOpen] = useState(true);
-  const pipeCategories = CATEGORIES.filter((c) => c.kind === 'pipe');
-  const ductCategories = CATEGORIES.filter((c) => c.kind === 'duct');
+  // Fag som er slått av i Innstillinger (rør/ventilasjon) vises ikke i menyen i det hele tatt.
+  const disciplines = useStore((s) => s.disciplines);
+  const visibleRecent = recentLineTypes.filter((r) => {
+    const k = SUBCATEGORIES[r.subId] ? categoryOf(r.subId)?.kind : undefined;
+    return !k || disciplines[k];
+  });
+  const pipeCategories = disciplines.pipe ? CATEGORIES.filter((c) => c.kind === 'pipe') : [];
+  const ductCategories = disciplines.duct ? CATEGORIES.filter((c) => c.kind === 'duct') : [];
   const isGroupHidden = (kind: 'pipe' | 'duct') => {
     const codes = (kind === 'pipe' ? pipeCategories : ductCategories).map((c) => c.code);
     return codes.length > 0 && codes.every((code) => hiddenCategories.has(code));
@@ -225,11 +232,11 @@ export function Toolbar() {
         />
       </div>
 
-      {recentLineTypes.length > 0 && (
+      {visibleRecent.length > 0 && (
         <div className="tool-section recent-types" data-help="recent">
           <span className="tool-heading">Sist brukt</span>
           <div className="recent-chips">
-            {recentLineTypes.map((r) => {
+            {visibleRecent.map((r) => {
               const sub = SUBCATEGORIES[r.subId];
               if (!sub) return null; // underkategorien kan være fjernet siden sist
               const active =

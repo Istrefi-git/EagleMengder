@@ -3,7 +3,7 @@ import { Arrow, Circle, Ellipse, Group, Image as KonvaImage, Layer, Line, Rect, 
 import type Konva from 'konva';
 import { FileSearch, Lightbulb, Plus, X } from 'lucide-react';
 import { useStore } from '../store';
-import { ahuPointWorld, applyMovePlan, changedPoints, clampScale, findConnectedLineIds, openEndsOf, planMove, sharesPoint } from '../store';
+import { ahuPointWorld, applyMovePlan, changedPoints, clampScale, disabledCategoryCodes, findConnectedLineIds, openEndsOf, planMove, sharesPoint } from '../store';
 import type { MovePlan, CanvasMenuTarget } from '../store';
 import { renderPage } from '../lib/pdf';
 import {
@@ -249,7 +249,37 @@ export function PdfCanvas() {
   const redo = useStore((s) => s.redo);
   const beginHistoryBatch = useStore((s) => s.beginHistoryBatch);
   const endHistoryBatch = useStore((s) => s.endHistoryBatch);
-  const hiddenCategories = useStore((s) => s.hiddenCategories);
+  // Skjulte kategorier = de man har skrudd av med øyet i venstremenyen PLUSS alle
+  // kategoriene til et fag som er slått av i Innstillinger (rør/ventilasjon).
+  const hiddenCategoriesRaw = useStore((s) => s.hiddenCategories);
+  const disciplines = useStore((s) => s.disciplines);
+  const hiddenCategories = useMemo(() => {
+    const off = disabledCategoryCodes(disciplines);
+    if (off.length === 0) return hiddenCategoriesRaw;
+    return new Set([...hiddenCategoriesRaw, ...off]);
+  }, [hiddenCategoriesRaw, disciplines]);
+  /** Er symbolets fag slått av? (Utstyr som ikke sitter på et rør, f.eks. en
+   * tilluftsventil midt i rommet, skjules ut fra sitt eget fag.) */
+  const isSymbolKindHidden = useCallback(
+    (type: string) => {
+      const k = symbolDefFor(type, customComponents)?.kind;
+      return !!k && !disciplines[k];
+    },
+    [disciplines, customComponents],
+  );
+  /** Rør/kanaler som kan treffes, snappes til og monteres på – de skjulte (kategori
+   * skrudd av eller fag slått av) skal verken vises eller fange klikk. */
+  const interactiveLines = useMemo(
+    () =>
+      hiddenCategories.size === 0
+        ? lines
+        : lines.filter((l) => !hiddenCategories.has(categoryOf(l.subId)?.code ?? '')),
+    [lines, hiddenCategories],
+  );
+  const visibleSymbolsAll = useMemo(
+    () => symbols.filter((sy) => !isSymbolKindHidden(sy.type)),
+    [symbols, isSymbolKindHidden],
+  );
   const multiSelection = useStore((s) => s.multiSelection);
   const toggleMultiSelect = useStore((s) => s.toggleMultiSelect);
   const setMultiSelection = useStore((s) => s.setMultiSelection);
@@ -460,6 +490,8 @@ export function PdfCanvas() {
    * over, slik at onKey-effekten kan referere den. */
   const armRecentLineKind = useCallback(
     (kind: 'pipe' | 'duct') => {
+      // Faget er slått av i Innstillinger – R/K skal ikke hente fram et skjult verktøy.
+      if (!useStore.getState().disciplines[kind]) return;
       const ofKind = recentLineTypes.filter((r) => categoryOf(r.subId)?.kind === kind);
       if (ofKind.length > 0) {
         const curIdx = ofKind.findIndex(
@@ -976,13 +1008,13 @@ export function PdfCanvas() {
   const findBranchTarget = useCallback(
     (point: { x: number; y: number }, kind: 'pipe' | 'duct') =>
       findNearestLine(
-        lines.filter((l) => l.page === currentPage),
+        interactiveLines.filter((l) => l.page === currentPage),
         point,
         scale.metersPerPixel,
         invScale,
         kind,
       ),
-    [lines, currentPage, scale.metersPerPixel, invScale],
+    [interactiveLines, currentPage, scale.metersPerPixel, invScale],
   );
 
   /** Setter inn en avgreiningsdel (eller ber bruker velge type for kanal) for et allerede
@@ -1305,7 +1337,7 @@ export function PdfCanvas() {
         if (measureType === 'area' && measureDraftPoints.length >= 4) {
           consider(measureDraftPoints[0], measureDraftPoints[1], 'close');
         }
-        for (const line of lines) {
+        for (const line of interactiveLines) {
           if (line.page !== currentPage) continue;
           const pts = line.points;
           const n = pts.length;
@@ -1315,7 +1347,7 @@ export function PdfCanvas() {
             consider((pts[i] + pts[i + 2]) / 2, (pts[i + 1] + pts[i + 3]) / 2, 'midpoint', midTol);
           }
         }
-        for (const sym of symbols) {
+        for (const sym of visibleSymbolsAll) {
           if (sym.page !== currentPage) continue;
           consider(sym.x, sym.y, 'symbol');
         }
@@ -1331,7 +1363,7 @@ export function PdfCanvas() {
       if (pdf?.perp) return strip(pdf.perp);
 
       if (!opts.refsOnly) {
-        for (const line of lines) {
+        for (const line of interactiveLines) {
           if (line.page !== currentPage) continue;
           const cp = closestPointOnPolyline(line.points, point);
           if (cp) {
@@ -1348,7 +1380,7 @@ export function PdfCanvas() {
       if (best) return strip(best);
       return strip(pdf?.onLine ?? null);
     },
-    [lines, symbols, currentPage, invScale, measureType, measureDraftPoints, detailSegs, detailIntersections, queryPdfSnap],
+    [interactiveLines, visibleSymbolsAll, currentPage, invScale, measureType, measureDraftPoints, detailSegs, detailIntersections, queryPdfSnap],
   );
 
   /** Objektsnap for et punkt i en polylinje under tegning (rør/kanal eller detaljstrek).
@@ -1874,7 +1906,7 @@ export function PdfCanvas() {
       if (isSymbolTool) {
         const type = tool.slice('symbol:'.length) as SymbolEntity['type'];
         let best: { x: number; y: number; angleDeg: number; lineId: string } | null = null;
-        for (const line of lines) {
+        for (const line of interactiveLines) {
           if (line.page !== currentPage) continue;
           const cp = closestPointOnPolyline(line.points, p);
           if (!cp) continue;
@@ -1897,7 +1929,7 @@ export function PdfCanvas() {
         // Tag festes kun til et rør/kanal – klikk i tomt rom gjør ingenting, siden
         // en tag uten tilknyttet linje ikke har noe å vise.
         let best: { x: number; y: number; distance: number; lineId: string } | null = null;
-        for (const line of lines) {
+        for (const line of interactiveLines) {
           if (line.page !== currentPage) continue;
           const cp = closestPointOnPolyline(line.points, p);
           if (!cp) continue;
@@ -1936,7 +1968,7 @@ export function PdfCanvas() {
         // slik at man kan dele flere rør/kanaler på rad; egenskapspanelet fungerer
         // uavhengig av aktivt verktøy og lar deretter dimensjonen på halvdelen endres.
         let best: { lineId: string; x: number; y: number; distance: number } | null = null;
-        for (const line of lines) {
+        for (const line of interactiveLines) {
           if (line.page !== currentPage) continue;
           const cp = closestPointOnPolyline(line.points, p);
           if (!cp) continue;
@@ -1951,7 +1983,7 @@ export function PdfCanvas() {
       if (tool === 'trimextend') {
         // Klikk 1: velg grensen. Klikk 2: velg målet + siden (P) man klikket på.
         const hit = findNearestLine(
-          lines.filter((l) => l.page === currentPage),
+          interactiveLines.filter((l) => l.page === currentPage),
           p,
           scale.metersPerPixel,
           invScale,
@@ -2008,7 +2040,7 @@ export function PdfCanvas() {
         // (rør/kanal ELLER utstyr) som skal flyttes vinkelrett inntil den – ren
         // translasjon, ingen rotasjon. Samme «bli stående armert»-mønster som
         // Trim/Forleng over, slik at flere objekter kan justeres mot samme referanse.
-        const pageLines = lines.filter((l) => l.page === currentPage);
+        const pageLines = interactiveLines.filter((l) => l.page === currentPage);
         const hitLine = findNearestLine(pageLines, p, scale.metersPerPixel, invScale);
         if (!alignRefId) {
           if (hitLine) setAlignRefId(hitLine.line.id);
@@ -2169,6 +2201,7 @@ export function PdfCanvas() {
       isSymbolTool,
       tool,
       lines,
+      interactiveLines,
       currentPage,
       scale.metersPerPixel,
       invScale,
@@ -2340,7 +2373,7 @@ export function PdfCanvas() {
         }
       } else if (isSymbolTool) {
         let best: { line: LineEntity; x: number; y: number; distance: number } | null = null;
-        for (const line of lines) {
+        for (const line of interactiveLines) {
           if (line.page !== currentPage) continue;
           const cp = closestPointOnPolyline(line.points, p);
           if (!cp) continue;
@@ -2357,7 +2390,7 @@ export function PdfCanvas() {
         showSnap(ref);
       } else if (tool === 'split') {
         let best: { line: LineEntity; x: number; y: number; distance: number } | null = null;
-        for (const line of lines) {
+        for (const line of interactiveLines) {
           if (line.page !== currentPage) continue;
           const cp = closestPointOnPolyline(line.points, p);
           if (!cp) continue;
@@ -2369,7 +2402,7 @@ export function PdfCanvas() {
         setHoverSnap(best ? { line: best.line, x: best.x, y: best.y, kind: 'split' } : null);
       } else if (tool === 'trimextend') {
         const candidate = findNearestLine(
-          lines.filter((l) => l.page === currentPage && l.id !== trimBoundaryId),
+          interactiveLines.filter((l) => l.page === currentPage && l.id !== trimBoundaryId),
           p,
           scale.metersPerPixel,
           invScale,
@@ -2430,6 +2463,7 @@ export function PdfCanvas() {
       scale.metersPerPixel,
       invScale,
       lines,
+      interactiveLines,
       currentPage,
       isTransformTool,
       transformBase,
@@ -2519,7 +2553,10 @@ export function PdfCanvas() {
     // Utstyr og annotasjoner er punkt-/boks-entiteter – tas med i samme rammevalg
     // slik at man kan slette/flytte flere ulike typer objekter i én operasjon.
     const symbolHits = symbols.filter(
-      (sy) => sy.page === currentPage && sy.x >= x0 && sy.x <= x1 && sy.y >= y0 && sy.y <= y1,
+      (sy) =>
+        sy.page === currentPage &&
+        !isSymbolKindHidden(sy.type) &&
+        sy.x >= x0 && sy.x <= x1 && sy.y >= y0 && sy.y <= y1,
     );
     const annotationHits = annotations.filter((a) => {
       if (a.page !== currentPage) return false;
@@ -2591,6 +2628,7 @@ export function PdfCanvas() {
     addAnnotation,
     addMeasurement,
     lines,
+    isSymbolKindHidden,
     symbols,
     annotations,
     branches,
@@ -2877,7 +2915,10 @@ export function PdfCanvas() {
   // begge sine naboer for å regne ut hvor «hjørnet» peker, uansett skjulte kategorier.
   const pageLinesForBends = lines.filter((l) => l.page === currentPage);
   const visibleSymbols = symbols.filter(
-    (sy) => sy.page === currentPage && !(sy.mountedLineId && hiddenLineIds.has(sy.mountedLineId)),
+    (sy) =>
+      sy.page === currentPage &&
+      !(sy.mountedLineId && hiddenLineIds.has(sy.mountedLineId)) &&
+      !isSymbolKindHidden(sy.type),
   );
   const hoveredSymbol = symbols.find((sy) => sy.id === hoveredSymbolId) ?? null;
   const pageAnnotations = annotations.filter((a) => a.page === currentPage);
