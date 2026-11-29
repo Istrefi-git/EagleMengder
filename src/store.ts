@@ -1215,6 +1215,8 @@ interface PersistedSettings {
   showAirflowArrows: boolean;
   /** Skjul tekst-etiketter for komponenter (overganger/avgreininger) på lerretet. */
   hideComponentLabels: boolean;
+  /** Snap til strekene i selve PDF-tegningen (vektorgeometri). */
+  pdfSnap: boolean;
   suppressOffLineWarning: boolean;
   /** «Ikke vis igjen» for vinkellås-tipset som popper opp når man begynner å tegne. */
   hideShiftTip: boolean;
@@ -1264,6 +1266,7 @@ function loadSettings(): PersistedSettings {
       showAirflowArrows: typeof parsed.showAirflowArrows === 'boolean' ? parsed.showAirflowArrows : true,
       hideComponentLabels:
         typeof parsed.hideComponentLabels === 'boolean' ? parsed.hideComponentLabels : false,
+      pdfSnap: typeof parsed.pdfSnap === 'boolean' ? parsed.pdfSnap : true,
       suppressOffLineWarning:
         typeof parsed.suppressOffLineWarning === 'boolean' ? parsed.suppressOffLineWarning : false,
       hideShiftTip: typeof parsed.hideShiftTip === 'boolean' ? parsed.hideShiftTip : false,
@@ -1371,6 +1374,7 @@ function defaultSettings(): PersistedSettings {
     theme: DEFAULT_THEME,
     showAirflowArrows: true,
     hideComponentLabels: false,
+    pdfSnap: true,
     suppressOffLineWarning: false,
     hideShiftTip: false,
     customSystems: [],
@@ -1407,6 +1411,7 @@ function persistSettings(s: AppState, overrides: Partial<PersistedSettings> = {}
     theme: s.theme,
     showAirflowArrows: s.showAirflowArrows,
     hideComponentLabels: s.hideComponentLabels,
+    pdfSnap: s.pdfSnap,
     suppressOffLineWarning: s.suppressOffLineWarning,
     hideShiftTip: s.hideShiftTip,
     customSystems: s.customSystems,
@@ -1518,6 +1523,12 @@ interface AppState {
   showAirflowArrows: boolean;
   /** Skjul tekst-etiketter for komponenter (overganger/avgreininger) på lerretet */
   hideComponentLabels: boolean;
+  /** Snap til strekene i PDF-tegningen (av/på med S eller knappen i toppbaren). */
+  pdfSnap: boolean;
+  /** Status for innlesing av PDF-strekene på aktiv side (ikke lagret). `none` betyr at
+   * siden ikke har vektorstreker – typisk en skannet tegning. */
+  pdfSnapStatus: { state: 'idle' | 'loading' | 'ready' | 'none' | 'error'; segments: number };
+  setPdfSnapStatus: (status: { state: 'idle' | 'loading' | 'ready' | 'none' | 'error'; segments: number }) => void;
   /** Modus for arealmåling: fri polygon eller rektangel (klikk-og-dra) */
   areaMeasureMode: 'free' | 'rect';
   /** Egendefinerte systemkoder (f.eks. «360.001») som kan velges på rør/kanaler/utstyr */
@@ -1715,6 +1726,7 @@ interface AppState {
   cancelPendingOffLineSymbol: () => void;
   setShowAirflowArrows: (show: boolean) => void;
   setHideComponentLabels: (hide: boolean) => void;
+  setPdfSnap: (on: boolean) => void;
   /** «Smart dimensjon»: utstyr som plasseres PÅ et rør/en kanal får automatisk samme
    * dimensjon som røret/kanalen, i stedet for sist brukte verdi. */
   smartSymbolDimension: boolean;
@@ -1989,6 +2001,8 @@ export const useStore = create<AppState>((set, get) => {
   theme: initialSettings.theme,
   showAirflowArrows: initialSettings.showAirflowArrows,
   hideComponentLabels: initialSettings.hideComponentLabels,
+  pdfSnap: initialSettings.pdfSnap,
+  pdfSnapStatus: { state: 'idle', segments: 0 },
   smartSymbolDimension: true,
   areaMeasureMode: 'free',
   customSystems: initialSettings.customSystems,
@@ -2521,6 +2535,14 @@ export const useStore = create<AppState>((set, get) => {
       persistSettings(s, { hideComponentLabels: hide });
       return { hideComponentLabels: hide };
     }),
+
+  setPdfSnap: (on) =>
+    set((s) => {
+      persistSettings(s, { pdfSnap: on });
+      return { pdfSnap: on };
+    }),
+
+  setPdfSnapStatus: (status) => set({ pdfSnapStatus: status }),
 
   setAreaMeasureMode: (mode) => set({ areaMeasureMode: mode }),
 

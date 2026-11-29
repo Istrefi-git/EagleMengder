@@ -349,6 +349,26 @@ export function lineIntersect(
   return { x: p1.x + d1.x * t, y: p1.y + d1.y * t };
 }
 
+/** Skjæringspunktet mellom to SEGMENTER a0→a1 og b0→b1 (begge klippet til selve
+ * segmentet, med en liten toleranse i endene), eller null hvis de ikke krysser /
+ * er parallelle. Brukt av «Skjæring»-snappen mellom detaljstreker. */
+export function segmentIntersection(
+  a0: { x: number; y: number },
+  a1: { x: number; y: number },
+  b0: { x: number; y: number },
+  b1: { x: number; y: number },
+): { x: number; y: number } | null {
+  const d1 = { x: a1.x - a0.x, y: a1.y - a0.y };
+  const d2 = { x: b1.x - b0.x, y: b1.y - b0.y };
+  const denom = d1.x * d2.y - d1.y * d2.x;
+  if (Math.abs(denom) < 1e-9) return null;
+  const t = ((b0.x - a0.x) * d2.y - (b0.y - a0.y) * d2.x) / denom;
+  const s = ((b0.x - a0.x) * d1.y - (b0.y - a0.y) * d1.x) / denom;
+  const eps = 1e-6;
+  if (t < -eps || t > 1 + eps || s < -eps || s > 1 + eps) return null;
+  return { x: a0.x + d1.x * t, y: a0.y + d1.y * t };
+}
+
 /** Bygger én av veggkonturene (ytre/indre/senterlinje, styrt av `sign`: +1/-1/0) for
  * en hel kanal-strekning – med en avrundet fillet ved bend og en rett innsnevring
  * (taper) ved dimensjonsendring, slik at streken blir sammenhengende uten hakk,

@@ -48,11 +48,11 @@ function getHint(tool: string): string | null {
       'Klikk for å velge · Shift-klikk for flere · dra for gummibånd · høyreklikk på et rør ' +
       'eller en kanal åpner en meny · merket rør med åpen ende: høyreklikk plusset for å fortsette'
     );
-  if (tool === 'measure:distance') return 'Klikk to punkter · snapper til endepunkter og utstyr';
+  if (tool === 'measure:distance') return 'Klikk to punkter · snapper til strekene i PDF-en (⊥ = vinkelrett) · S slår PDF-snap av/på';
   if (tool === 'measure:area') return 'Klikk punkt for punkt rundt rommet · Enter lukker figuren';
   if (tool === 'annotation:line')
     return (
-      'Klikk for knekkpunkter · snapper til endepunkter/utstyr/på-linja · Shift tegner fritt ' +
+      'Klikk for knekkpunkter · snapper til endepunkt/midtpunkt/skjæring på andre linjer · Shift tegner fritt ' +
       '(av med vinkellås) · Backspace angrer siste punkt · høyreklikk, dobbeltklikk eller Enter ' +
       'avslutter · Esc avbryter'
     );

@@ -6,6 +6,7 @@ import {
   Download,
   Eye,
   CircleHelp,
+  Magnet,
   FileSpreadsheet,
   Maximize2,
   Minus,
@@ -194,6 +195,33 @@ export function TopBar({ tilbudId, tilbudName }: Props) {
     }
   }
 
+  const pdfSnap = useStore((s) => s.pdfSnap);
+  const setPdfSnap = useStore((s) => s.setPdfSnap);
+  const pdfSnapStatus = useStore((s) => s.pdfSnapStatus);
+  const pdfSnapLabel = !pdfSnap
+    ? 'Av'
+    : pdfSnapStatus.state === 'loading'
+      ? 'Leser…'
+      : pdfSnapStatus.state === 'none'
+        ? 'Ingen streker'
+        : pdfSnapStatus.state === 'error'
+          ? 'Feil'
+          : 'På';
+  const pdfSnapClass = !pdfSnap
+    ? 'scale-pill snap-pill off'
+    : pdfSnapStatus.state === 'ready'
+      ? 'scale-pill snap-pill ok'
+      : pdfSnapStatus.state === 'none' || pdfSnapStatus.state === 'error'
+        ? 'scale-pill snap-pill warn'
+        : 'scale-pill snap-pill';
+  const pdfSnapTitle = !pdfSnap
+    ? 'Snap til streker i PDF-en er av. Klikk (eller trykk S) for å slå på.'
+    : pdfSnapStatus.state === 'none'
+      ? 'Denne tegningen har ingen vektorstreker (trolig skannet), så det finnes ingen streker å snappe til.'
+      : pdfSnapStatus.state === 'ready'
+        ? `Snapper til ${pdfSnapStatus.segments.toLocaleString('nb-NO')} streker i PDF-en: endepunkt, skjæring, midtpunkt, vinkelrett og på strek. Klikk (eller trykk S) for å slå av. Hold Shift for å tegne fritt.`
+        : 'Snap til streker i PDF-en. Klikk (eller trykk S) for å slå av.';
+
   const scaleClass =
     scale.source === 'none' ? 'scale-pill warn' : 'scale-pill ok';
 
@@ -320,6 +348,12 @@ export function TopBar({ tilbudId, tilbudName }: Props) {
 
       <div className="topbar-spacer" />
 
+      {fileName && (
+        <button className={pdfSnapClass} onClick={() => setPdfSnap(!pdfSnap)} title={pdfSnapTitle} data-help="pdfsnap">
+          <Magnet size={14} />
+          PDF-snap: {pdfSnapLabel}
+        </button>
+      )}
       <button className={scaleClass} onClick={() => openScaleDialog(scale.source === 'none' ? 'auto' : 'manual')}>
         <span className="scale-dot" />
         Målestokk: {scale.label}

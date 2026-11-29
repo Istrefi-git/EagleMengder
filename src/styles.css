@@ -498,6 +498,20 @@ body {
   background: var(--warn);
 }
 
+/* PDF-snap-bryter: samme pille som målestokken, med magnet-ikon i stedet for prikk. */
+.snap-pill.ok {
+  border-color: var(--ok);
+}
+.snap-pill.ok svg {
+  color: var(--ok);
+}
+.snap-pill.warn svg {
+  color: var(--warn);
+}
+.snap-pill.off {
+  color: var(--text-faint);
+}
+
 /* ── Workspace ───────────────────────────────────────────────────────── */
 /* Verktøystripe under toppbaren (se ToolStrip.tsx). */
 .tool-strip {
