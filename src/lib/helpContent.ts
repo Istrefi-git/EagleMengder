@@ -96,8 +96,9 @@ export const TOOL_HELP: Record<string, ToolHelp> = {
       'Klikk i tegningen for hvert knekkpunkt. Bend settes inn automatisk.',
       'Skriv et tall for eksakt lengde i mm (Tab bytter til vinkel).',
       'Avslutt med Enter, dobbeltklikk eller høyreklikk. Esc avbryter.',
+      'Pekeren fester seg til hjelpelinjer (Linje-verktøyet): endepunkt, midtpunkt og der de krysser.',
     ],
-    tip: 'Vinkellås er på som standard. Hold Shift for å tegne fritt. Backspace angrer siste punkt.',
+    tip: 'Vinkellås er på som standard. Hold Shift for å tegne fritt (uten vinkellås og snap). Backspace angrer siste punkt.',
   },
   recent: {
     title: 'Sist brukt',
@@ -112,6 +113,7 @@ export const TOOL_HELP: Record<string, ToolHelp> = {
       'Åpne biblioteket og søk, eller filtrer på Rør / Ventilasjon.',
       'Velg et symbol, og sett mål i menyen under toppbaren.',
       'Klikk på et rør eller en kanal for å sette utstyret på det. Det roteres og farges automatisk.',
+      'Utenfor rør/kanal fester utstyret seg til hjelpelinjer – f.eks. midtpunktet, for å sette en ventil i senter av rommet.',
     ],
     tip: '«Smart dimensjon» gir utstyret samme dimensjon som røret/kanalen du klikker på.',
   },
@@ -140,7 +142,7 @@ export const TOOL_HELP: Record<string, ToolHelp> = {
     shortcut: 'A',
     summary: 'Mål avstanden mellom to punkter.',
     steps: ['Klikk på startpunktet.', 'Klikk på sluttpunktet. Målet vises i mm.'],
-    tip: 'Pekeren fester seg til endepunkter og utstyr. Shift låser til rett linje.',
+    tip: 'Pekeren fester seg til endepunkter, midtpunkter, hjelpelinjer og utstyr. Shift låser til rett linje.',
   },
   'measure:area': {
     title: 'Areal',
@@ -149,9 +151,11 @@ export const TOOL_HELP: Record<string, ToolHelp> = {
   },
   'annotation:line': {
     title: 'Linje',
-    summary: 'Tegn en strek (hjelpelinje) som ikke telles i mengdelista.',
+    summary: 'Tegn en hjelpelinje (som «detail line» i Revit) som ikke telles i mengdelista.',
     steps: [
       'Klikk for hvert knekkpunkt.',
+      'Pekeren fester seg til endepunkt, midtpunkt (trekant) og skjæringspunkt på andre linjer.',
+      'Eksempel: tegn en linje fra vegg til vegg, og så en ny vinkelrett ut fra midtpunktet. Kanaler og utstyr fester seg til linjene.',
       'Avslutt med Enter, dobbeltklikk eller høyreklikk.',
       'Velg farge, tykkelse og strekstil i menyen under toppbaren.',
     ],

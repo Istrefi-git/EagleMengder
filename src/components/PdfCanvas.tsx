@@ -59,6 +59,7 @@ import {
   polygonCentroid,
   polylineBendAngles,
   polylineLength,
+  segmentIntersection,
   snapFirstPoint,
   snapNextPoint,
 } from '../lib/geometry';
@@ -98,6 +99,24 @@ function isTypingContext(e: KeyboardEvent): boolean {
  * 45°-multipler, i motsetning til rørtegningens materialspesifikke `activeBendAngles`
  * (en markup-strek har ikke noe materiale å slå opp standardvinkler for). */
 const DETAIL_LINE_ANGLES = [45, 90, 135, 180];
+
+/** Hva et objektsnap-punkt traff – styrer markøren og etiketten ved siktet. */
+type SnapKind = 'endpoint' | 'midpoint' | 'intersection' | 'online' | 'symbol' | 'close';
+type SnapSeg = { x0: number; y0: number; x1: number; y1: number };
+type SnapResult = { x: number; y: number; kind: SnapKind; seg?: SnapSeg };
+
+const SNAP_LABEL: Record<SnapKind, string> = {
+  endpoint: 'Endepunkt',
+  midpoint: 'Midtpunkt',
+  intersection: 'Skjæring',
+  online: 'På linje',
+  symbol: 'Utstyr',
+  close: 'Lukk figur',
+};
+
+/** Over så mange detaljstrek-segmenter på én side hoppes skjærings-snappen over
+ * (parvis O(n²)) – bare for å holde musebevegelsen rask på ekstreme tegninger. */
+const MAX_INTERSECTION_SEGMENTS = 800;
 
 /** Mørkere variant av en #rrggbb-farge (ganger hver kanal med `factor`). Brukes for
  * utstyr montert på et rør/en kanal: samme fargetone som systemet, men tydeligere. */
@@ -300,7 +319,7 @@ export function PdfCanvas() {
   } | null>(null);
   // Snap-indikator for måleverktøyene (avstand/areal) – hvilken type punkt musepekeren
   // akkurat nå er snappet til, kun til visning (selve punktet som brukes er `cursor`).
-  const [measureSnapKind, setMeasureSnapKind] = useState<'endpoint' | 'online' | 'symbol' | 'close' | null>(null);
+  const [measureSnapKind, setMeasureSnapKind] = useState<SnapKind | null>(null);
   // Klikk+dra-definisjon av en rektangulær arealmåling (kun når arealmodus = 'rect')
   const [rectDraft, setRectDraft] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   // Flytt/Kopier: basispunkt satt av første klikk. Selve gjeldende forskyvning leses
@@ -1083,38 +1102,134 @@ export function PdfCanvas() {
    * utstyrspunkter, og – for arealverktøyet – tilbake til målingens eget startpunkt for å
    * lukke romfiguren presist. Prioritert i den rekkefølgen (hjørner/punkter foran «et sted
    * langs streken»), og returnerer nærmeste treff innenfor toleransen, eller null. */
+  //
+  // Detaljstreker (annotationType 'line') er referanselinjer à la Revits «detail line»:
+  // de snappes til på endepunkt, MIDTPUNKT (midt på hvert ledd) og skjæringspunkt med
+  // andre detaljstreker – slik at man kan strekke en linje vegg-til-vegg, så en ny
+  // vinkelrett fra midten av den, og plassere utstyr/tegne kanal i senter av rommet.
+  // Geometrien lagres absolutt i `points`, men rendres i en Group forskjøvet med
+  // (x, y) – samme forskyvning brukes her så snappen treffer det man ser.
+  const detailSegs = useMemo(() => {
+    const segs: (SnapSeg & { noteId: string })[] = [];
+    const vertices: { x: number; y: number }[] = [];
+    for (const a of annotations) {
+      if (a.page !== currentPage || a.type !== 'line' || !a.points || a.points.length < 4) continue;
+      const ox = a.x ?? 0;
+      const oy = a.y ?? 0;
+      const pts = a.points;
+      for (let i = 0; i + 1 < pts.length; i += 2) vertices.push({ x: pts[i] + ox, y: pts[i + 1] + oy });
+      for (let i = 0; i + 3 < pts.length; i += 2) {
+        segs.push({ x0: pts[i] + ox, y0: pts[i + 1] + oy, x1: pts[i + 2] + ox, y1: pts[i + 3] + oy, noteId: a.id });
+      }
+    }
+    return { segs, vertices };
+  }, [annotations, currentPage]);
+
+  const detailIntersections = useMemo(() => {
+    const { segs } = detailSegs;
+    const out: { x: number; y: number }[] = [];
+    if (segs.length > MAX_INTERSECTION_SEGMENTS) return out;
+    for (let i = 0; i < segs.length; i++) {
+      for (let j = i + 1; j < segs.length; j++) {
+        const a = segs[i];
+        const b = segs[j];
+        const X = segmentIntersection({ x: a.x0, y: a.y0 }, { x: a.x1, y: a.y1 }, { x: b.x0, y: b.y0 }, { x: b.x1, y: b.y1 });
+        if (X) out.push(X);
+      }
+    }
+    return out;
+  }, [detailSegs]);
+
+  /** `refsOnly`: bare detaljstrekene (referanselinjene) – brukt når man tegner rør/
+   * kanal eller plasserer utstyr, der eksisterende rør/kanaler allerede håndteres av
+   * egen treff-logikk (avgreining/montering) og ikke skal snappes til to ganger. */
   const findMeasureSnapPoint = useCallback(
-    (point: { x: number; y: number }): { x: number; y: number; kind: 'endpoint' | 'online' | 'symbol' | 'close' } | null => {
+    (point: { x: number; y: number }, opts: { refsOnly?: boolean } = {}): SnapResult | null => {
       const tol = 10 * invScale;
-      let best: { x: number; y: number; kind: 'endpoint' | 'online' | 'symbol' | 'close'; distance: number } | null = null;
-      const consider = (x: number, y: number, kind: 'endpoint' | 'online' | 'symbol' | 'close') => {
+      // Midtpunktet får litt større fangradius – det er DET man oftest sikter på.
+      const midTol = 14 * invScale;
+      let best: (SnapResult & { distance: number }) | null = null;
+      const consider = (x: number, y: number, kind: SnapKind, radius = tol, seg?: SnapSeg) => {
         const d = distance(point.x, point.y, x, y);
-        if (d <= tol && (!best || d < best.distance)) best = { x, y, kind, distance: d };
+        if (d <= radius && (!best || d < best.distance)) best = { x, y, kind, distance: d, seg };
       };
 
-      if (measureType === 'area' && measureDraftPoints.length >= 4) {
-        consider(measureDraftPoints[0], measureDraftPoints[1], 'close');
-      }
-      for (const line of lines) {
-        if (line.page !== currentPage) continue;
-        const n = line.points.length;
-        consider(line.points[0], line.points[1], 'endpoint');
-        consider(line.points[n - 2], line.points[n - 1], 'endpoint');
-      }
-      for (const sym of symbols) {
-        if (sym.page !== currentPage) continue;
-        consider(sym.x, sym.y, 'symbol');
-      }
-      if (!best) {
+      if (!opts.refsOnly) {
+        if (measureType === 'area' && measureDraftPoints.length >= 4) {
+          consider(measureDraftPoints[0], measureDraftPoints[1], 'close');
+        }
         for (const line of lines) {
           if (line.page !== currentPage) continue;
-          const cp = closestPointOnPolyline(line.points, point);
-          if (cp) consider(cp.x, cp.y, 'online');
+          const pts = line.points;
+          const n = pts.length;
+          consider(pts[0], pts[1], 'endpoint');
+          consider(pts[n - 2], pts[n - 1], 'endpoint');
+          for (let i = 0; i + 3 < n; i += 2) {
+            consider((pts[i] + pts[i + 2]) / 2, (pts[i + 1] + pts[i + 3]) / 2, 'midpoint', midTol);
+          }
+        }
+        for (const sym of symbols) {
+          if (sym.page !== currentPage) continue;
+          consider(sym.x, sym.y, 'symbol');
         }
       }
-      return best;
+
+      for (const v of detailSegs.vertices) consider(v.x, v.y, 'endpoint');
+      for (const s of detailSegs.segs) consider((s.x0 + s.x1) / 2, (s.y0 + s.y1) / 2, 'midpoint', midTol);
+      for (const X of detailIntersections) consider(X.x, X.y, 'intersection');
+
+      if (!best) {
+        if (!opts.refsOnly) {
+          for (const line of lines) {
+            if (line.page !== currentPage) continue;
+            const cp = closestPointOnPolyline(line.points, point);
+            if (cp) {
+              const s = line.points;
+              const k = cp.segIndex * 2;
+              consider(cp.x, cp.y, 'online', tol, { x0: s[k], y0: s[k + 1], x1: s[k + 2], y1: s[k + 3] });
+            }
+          }
+        }
+        for (const s of detailSegs.segs) {
+          const cp = closestPointOnPolyline([s.x0, s.y0, s.x1, s.y1], point);
+          if (cp) consider(cp.x, cp.y, 'online', tol, s);
+        }
+      }
+      if (!best) return null;
+      const { distance: _d, ...result } = best as SnapResult & { distance: number };
+      return result;
     },
-    [lines, symbols, currentPage, invScale, measureType, measureDraftPoints],
+    [lines, symbols, currentPage, invScale, measureType, measureDraftPoints, detailSegs, detailIntersections],
+  );
+
+  /** Objektsnap for et punkt i en polylinje under tegning (rør/kanal eller detaljstrek).
+   * Punkt-snap (endepunkt/midtpunkt/skjæring/utstyr) brukes som det er. Et «På linje»-
+   * treff kombineres derimot med vinkellåsen: punktet legges der den LÅSTE retningen
+   * fra forrige punkt krysser linja – slik at en kanal som tegnes rett mot en
+   * referanselinje stopper nøyaktig på den uten å bli skjev. */
+  const snapDraftPoint = useCallback(
+    (
+      raw: { x: number; y: number },
+      prev: { x: number; y: number } | null,
+      locked: { x: number; y: number },
+      opts: { refsOnly?: boolean } = {},
+    ): SnapResult | null => {
+      const snap = findMeasureSnapPoint(raw, opts);
+      if (!snap) return null;
+      if (snap.kind !== 'online' || !snap.seg || !prev) return snap;
+      const d1 = { x: locked.x - prev.x, y: locked.y - prev.y };
+      if (Math.hypot(d1.x, d1.y) < 1e-6) return snap;
+      const s = snap.seg;
+      const X = lineIntersect(prev, d1, { x: s.x0, y: s.y0 }, { x: s.x1 - s.x0, y: s.y1 - s.y0 });
+      if (!X) return snap;
+      const t = paramAlongSegment({ x: s.x0, y: s.y0 }, { x: s.x1, y: s.y1 }, X);
+      const forward = (X.x - prev.x) * d1.x + (X.y - prev.y) * d1.y > 0;
+      if (t >= 0 && t <= 1 && forward && distance(raw.x, raw.y, X.x, X.y) <= 20 * invScale) {
+        return { x: X.x, y: X.y, kind: 'online', seg: s };
+      }
+      return snap;
+    },
+    [findMeasureSnapPoint, invScale],
   );
 
   const finishLine = useCallback(() => {
@@ -1195,19 +1310,21 @@ export function PdfCanvas() {
     (
       raw: { x: number; y: number },
       shiftKey: boolean,
-    ): { x: number; y: number; kind: 'endpoint' | 'online' | 'symbol' | 'close' | null } => {
+    ): { x: number; y: number; kind: SnapKind | null } => {
       if (shiftKey) return { ...raw, kind: null };
-      const snap = findMeasureSnapPoint(raw);
-      if (snap) return snap;
-      if (lineDraftPoints.length === 2) {
-        return { ...snapFirstPoint({ x: lineDraftPoints[0], y: lineDraftPoints[1] }, raw), kind: null };
-      }
-      if (lineDraftPoints.length >= 4) {
-        return { ...snapNextPoint(lineDraftPoints, raw, DETAIL_LINE_ANGLES), kind: null };
-      }
-      return { ...raw, kind: null };
+      const n = lineDraftPoints.length;
+      const prev = n >= 2 ? { x: lineDraftPoints[n - 2], y: lineDraftPoints[n - 1] } : null;
+      const locked =
+        n === 2
+          ? snapFirstPoint({ x: lineDraftPoints[0], y: lineDraftPoints[1] }, raw)
+          : n >= 4
+            ? snapNextPoint(lineDraftPoints, raw, DETAIL_LINE_ANGLES)
+            : raw;
+      const snap = snapDraftPoint(raw, prev, locked);
+      if (snap) return { x: snap.x, y: snap.y, kind: snap.kind };
+      return { ...locked, kind: null };
     },
-    [findMeasureSnapPoint, lineDraftPoints],
+    [snapDraftPoint, lineDraftPoints],
   );
 
   /** Avslutter en pågående detaljstrek (Enter/dobbeltklikk/høyreklikk) – samme
@@ -1405,24 +1522,29 @@ export function PdfCanvas() {
    * Vinkellås er PÅ som standard (Revit-stil) – Shift tegner fritt. Dette er omvendt
    * av den gamle oppførselen (Shift LÅSTE); se PLAN.md fase 4. */
   const computeLinePoint = useCallback(
-    (raw: { x: number; y: number }, shiftKey: boolean): { x: number; y: number } => {
-      if (shiftKey || !isLineTool) return raw;
+    (raw: { x: number; y: number }, shiftKey: boolean): { x: number; y: number; kind: SnapKind | null } => {
+      if (shiftKey || !isLineTool) return { ...raw, kind: null };
+      let locked: { x: number; y: number } = raw;
       if (draftPoints.length === 2) {
-        if (continuationAnchor) {
-          return snapNextPoint(
-            [continuationAnchor.x, continuationAnchor.y, draftPoints[0], draftPoints[1]],
-            raw,
-            activeBendAngles,
-          );
-        }
-        return snapFirstPoint({ x: draftPoints[0], y: draftPoints[1] }, raw);
+        locked = continuationAnchor
+          ? snapNextPoint(
+              [continuationAnchor.x, continuationAnchor.y, draftPoints[0], draftPoints[1]],
+              raw,
+              activeBendAngles,
+            )
+          : snapFirstPoint({ x: draftPoints[0], y: draftPoints[1] }, raw);
+      } else if (draftPoints.length >= 4) {
+        locked = snapNextPoint(draftPoints, raw, activeBendAngles);
       }
-      if (draftPoints.length >= 4) {
-        return snapNextPoint(draftPoints, raw, activeBendAngles);
-      }
-      return raw;
+      // Objektsnap mot detaljstrekene (referanselinjene) vinner over vinkellåsen –
+      // samme presedens som rør-mot-rør-treffene i mousedown.
+      const n = draftPoints.length;
+      const prev = n >= 2 ? { x: draftPoints[n - 2], y: draftPoints[n - 1] } : null;
+      const snap = snapDraftPoint(raw, prev, locked, { refsOnly: true });
+      if (snap) return { x: snap.x, y: snap.y, kind: snap.kind };
+      return { ...locked, kind: null };
     },
-    [isLineTool, draftPoints, activeBendAngles, continuationAnchor],
+    [isLineTool, draftPoints, activeBendAngles, continuationAnchor, snapDraftPoint],
   );
 
   // ── Hendelser ────────────────────────────────────────────────────────
@@ -1611,7 +1733,12 @@ export function PdfCanvas() {
         }
         const sysId = draftSystemId || undefined;
         if (best) placeSymbolWithGuard(type, best.x, best.y, best.angleDeg, best.lineId, sysId);
-        else placeSymbolWithGuard(type, p.x, p.y, 0, undefined, sysId);
+        else {
+          // Fritt plassert utstyr (f.eks. tilluftsventil i senter av rommet): snapp til
+          // detaljstrekene – midtpunkt/skjæring/endepunkt/på linje. Shift = fritt.
+          const ref = e.evt.shiftKey ? null : findMeasureSnapPoint(p, { refsOnly: true });
+          placeSymbolWithGuard(type, ref?.x ?? p.x, ref?.y ?? p.y, 0, undefined, sysId);
+        }
         return;
       }
       if (tool === 'tag') {
@@ -1986,8 +2113,12 @@ export function PdfCanvas() {
           setCursor(snap ?? p);
           setMeasureSnapKind(snap?.kind ?? null);
         }
-      } else if (isLineTool || tool === 'calibrate') {
-        setCursor(isLineTool ? computeLinePoint(p, e.evt.shiftKey) : p);
+      } else if (isLineTool) {
+        const point = computeLinePoint(p, e.evt.shiftKey);
+        setCursor({ x: point.x, y: point.y });
+        setMeasureSnapKind(point.kind);
+      } else if (tool === 'calibrate') {
+        setCursor(p);
       } else if (isTransformTool) {
         // Samme snap-regler som ved klikk: Shift låser retningen (kun når basispunktet
         // er satt – ellers er det ingen retning å låse til ennå), ellers nærmeste
@@ -2041,6 +2172,11 @@ export function PdfCanvas() {
           }
         }
         setHoverSnap(best ? { line: best.line, x: best.x, y: best.y, kind: 'mount' } : null);
+        // Ikke over et rør/kanal: forhåndsvis snap mot detaljstrekene (midtpunkt,
+        // skjæring osv.) – samme regel som klikket i mousedown. Shift = fri plassering.
+        const ref = !best && !e.evt.shiftKey ? findMeasureSnapPoint(p, { refsOnly: true }) : null;
+        setCursor(ref ? { x: ref.x, y: ref.y } : null);
+        setMeasureSnapKind(ref?.kind ?? null);
       } else if (tool === 'split') {
         let best: { line: LineEntity; x: number; y: number; distance: number } | null = null;
         for (const line of lines) {
@@ -3351,33 +3487,50 @@ export function PdfCanvas() {
               <Circle radius={1.5 * invScale} fill={crosshairColor} />
             </Group>
           )}
-          {(isMeasureTool || isTransformTool || (annotationType === 'line' && isAnnotationTool)) && measureSnapKind && cursor && (
-            <Group x={cursor.x} y={cursor.y}>
-              <Circle
-                radius={7 * invScale}
-                stroke={measureSnapKind === 'close' ? '#ff8a3d' : crosshairColor}
-                strokeWidth={1.5 * invScale}
-                fill="#fff"
-              />
-              <Circle radius={2 * invScale} fill={measureSnapKind === 'close' ? '#ff8a3d' : crosshairColor} />
-              <Text
-                text={
-                  measureSnapKind === 'endpoint'
-                    ? 'Endepunkt'
-                    : measureSnapKind === 'online'
-                      ? 'På linje'
-                      : measureSnapKind === 'symbol'
-                        ? 'Utstyr'
-                        : 'Lukk figur'
-                }
-                x={10 * invScale}
-                y={-16 * invScale}
-                fontSize={11 * invScale}
-                fill={measureSnapKind === 'close' ? '#ff8a3d' : crosshairColor}
-                fontStyle="bold"
-              />
-            </Group>
-          )}
+          {(isMeasureTool ||
+            isTransformTool ||
+            isLineTool ||
+            isSymbolTool ||
+            (annotationType === 'line' && isAnnotationTool)) &&
+            measureSnapKind &&
+            cursor && (() => {
+              const c = measureSnapKind === 'close' ? '#ff8a3d' : crosshairColor;
+              const r = 7 * invScale;
+              return (
+                <Group x={cursor.x} y={cursor.y} listening={false}>
+                  {measureSnapKind === 'midpoint' ? (
+                    // Revit-stil: trekant for midtpunkt.
+                    <Line
+                      points={[0, -r, r * 0.95, r * 0.6, -r * 0.95, r * 0.6]}
+                      closed
+                      stroke={c}
+                      strokeWidth={1.5 * invScale}
+                      fill="#fff"
+                    />
+                  ) : measureSnapKind === 'intersection' ? (
+                    // Kryss for skjæringspunkt.
+                    <>
+                      <Line points={[-r, -r, r, r]} stroke={c} strokeWidth={2 * invScale} />
+                      <Line points={[-r, r, r, -r]} stroke={c} strokeWidth={2 * invScale} />
+                    </>
+                  ) : measureSnapKind === 'endpoint' ? (
+                    // Firkant for endepunkt.
+                    <Rect x={-r * 0.8} y={-r * 0.8} width={r * 1.6} height={r * 1.6} stroke={c} strokeWidth={1.5 * invScale} fill="#fff" />
+                  ) : (
+                    <Circle radius={r} stroke={c} strokeWidth={1.5 * invScale} fill="#fff" />
+                  )}
+                  {measureSnapKind !== 'intersection' && <Circle radius={2 * invScale} fill={c} />}
+                  <Text
+                    text={SNAP_LABEL[measureSnapKind]}
+                    x={10 * invScale}
+                    y={-18 * invScale}
+                    fontSize={11 * invScale}
+                    fill={c}
+                    fontStyle="bold"
+                  />
+                </Group>
+              );
+            })()}
           {rubberBand && (
             <Rect
               x={Math.min(rubberBand.x0, rubberBand.x1)}
